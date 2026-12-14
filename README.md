@@ -22,7 +22,7 @@ Both downloads are unsigned. Compare the SHA-256 hash with the matching `.sha256
 Get-FileHash .\SyncProxyEnv-Setup.exe -Algorithm SHA256
 ```
 
-To build the installer, run `package.cmd` on x64 Windows with Rust, Windows PowerShell and NSIS 3. Put `makensis.exe` on PATH or set the `MAKENSIS` environment variable to its full path. The build produces `target\SyncProxyEnv-Setup.exe` and its `.sha256` file. To build only the CLI and daemon, run `cargo build --release --locked`.
+Run `package.cmd` on x64 Windows with Rust and NSIS 3 to build `target\SyncProxyEnv-Setup.exe`. Put `makensis.exe` on PATH or set the `MAKENSIS` environment variable to its full path. To build only the CLI and daemon, run `cargo build --release --locked`.
 
 ### Publishing a release
 
@@ -33,7 +33,7 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-The Windows release workflow checks that the tag matches the package version, runs formatting checks, Clippy and tests, then builds and publishes both downloads and their checksums. Ordinary branch pushes do not publish a release. GitHub Actions needs permission to write repository contents for the release step.
+The Windows release workflow checks that the tag matches the package version, runs formatting checks, Clippy and tests, then runs `package.cmd`. A separate PowerShell 7 step creates the binary ZIP and SHA-256 files for both downloads. GitHub Actions publishes all four files to the release and needs permission to write repository contents. Ordinary branch pushes do not publish a release.
 
 ## Background sync
 

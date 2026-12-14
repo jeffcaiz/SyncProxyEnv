@@ -10,5 +10,4 @@ if not defined MAKENSIS (
     exit /b 1
 )
 "%MAKENSIS%" /V2 /INPUTCHARSET UTF8 installer.nsi || exit /b 1
-powershell.exe -NoProfile -Command "$ErrorActionPreference = 'Stop'; $setup = Get-Item -LiteralPath 'target\SyncProxyEnv-Setup.exe'; $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash; Set-Content -LiteralPath ($setup.FullName + '.sha256') -Encoding ascii -Value ($hash + '  ' + $setup.Name)" || exit /b 1
-echo Created target\SyncProxyEnv-Setup.exe and its SHA-256 checksum.
+echo Created target\SyncProxyEnv-Setup.exe

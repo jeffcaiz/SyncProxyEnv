@@ -38,12 +38,17 @@ jobs:
       - name: Build installer
         run: .\package.cmd
 
-      - name: Bundle command-line binaries
+      - name: Package binaries and generate checksums
+        shell: pwsh
+        working-directory: target
         run: |
-          $zip = 'target/SyncProxyEnv-windows-x64.zip'
-          Compress-Archive -LiteralPath 'target/release/sync-proxyenv.exe','target/release/sync-proxyenvd.exe' -DestinationPath $zip
-          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-          "$hash  $(Split-Path -Leaf $zip)" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
+          $zip = 'SyncProxyEnv-windows-x64.zip'
+          $binaries = 'release/sync-proxyenv.exe', 'release/sync-proxyenvd.exe'
+          Compress-Archive -LiteralPath $binaries -DestinationPath $zip -Force
+          foreach ($file in 'SyncProxyEnv-Setup.exe', $zip) {
+            $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            "$hash  $file" | Set-Content -LiteralPath "$file.sha256" -Encoding ascii
+          }
 
       - name: Publish GitHub Release
         env:
