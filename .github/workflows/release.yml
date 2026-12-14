@@ -1,0 +1,57 @@
+name: Windows release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check tag against Cargo.toml
+        run: |
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $version = $metadata.packages[0].version
+          if ($env:GITHUB_REF_NAME -cne "v$version") { throw "Expected tag v$version" }
+
+      - name: Prepare build tools
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          choco install nsis --yes --no-progress
+
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build installer
+        run: .\package.cmd
+
+      - name: Bundle command-line binaries
+        run: |
+          $zip = 'target/SyncProxyEnv-windows-x64.zip'
+          Compress-Archive -LiteralPath 'target/release/sync-proxyenv.exe','target/release/sync-proxyenvd.exe' -DestinationPath $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          "$hash  $(Split-Path -Leaf $zip)" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME --verify-tag --generate-notes `
+            --title "SyncProxyEnv $env:GITHUB_REF_NAME" `
+            --notes "Windows x64. Download SyncProxyEnv-Setup.exe to install. The ZIP contains only the CLI and daemon. Both builds are unsigned." `
+            target/SyncProxyEnv-Setup.exe target/SyncProxyEnv-Setup.exe.sha256 `
+            target/SyncProxyEnv-windows-x64.zip target/SyncProxyEnv-windows-x64.zip.sha256

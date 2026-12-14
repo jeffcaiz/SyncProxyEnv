@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
+  <title>SyncProxyEnv</title>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#1846AC"/>
+  <path fill="#FFFFFF" d="M11 32a15 15 0 0 1 15-15h10v-7l15 11-15 11v-7H26a7 7 0 0 0-7 7v2h-8z"/>
+  <path fill="#60F2D3" d="M53 32a15 15 0 0 1-15 15H28v7L13 43l15-11v7h10a7 7 0 0 0 7-7v-2h8z"/>
+</svg>
