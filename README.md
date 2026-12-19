@@ -67,8 +67,26 @@ The first write saves the original registry data and type under `HKCU\Software\S
 
 - A single `host:port` supplies `HTTP_PROXY`, `HTTPS_PROXY`, `FTP_PROXY` and `ALL_PROXY`.
 - In `http=a:80;https=b:80;ftp=c:80;socks=d:1080`, each protocol sets only its corresponding variable. SOCKS supplies `ALL_PROXY` and defaults to `socks4://`. Clients decide which variables they support. Proxy URLs with embedded credentials are rejected.
-- `NO_PROXY` comes from Windows `ProxyOverride`. Semicolons become commas, `*.example.com` becomes `.example.com` and `<local>` is approximated by `localhost,127.0.0.1,::1`. Wildcard support varies by client.
+- `NO_PROXY` comes from Windows `ProxyOverride`. The tool converts the semicolon-separated list to comma-separated entries and removes duplicates.
 - Manual settings take priority when enabled. With only automatic configuration (PAC or WPAD), the tool restores still-owned values and pauses. It does not execute PAC scripts. Invalid manual settings leave the environment unchanged.
+
+### Proxy exceptions
+
+| Windows exception | Generated `NO_PROXY` entry |
+| --- | --- |
+| `10.*`, `192.168.*`, `192.168.1.*` (independent examples) | `10.0.0.0/8`, `192.168.0.0/16`, `192.168.1.0/24` |
+| All 16 entries from `172.16.*` through `172.31.*` | `172.16.0.0/12` |
+| `*.example.com` | `.example.com` |
+| `*example.com` | `example.com` (curl matches the domain and its subdomains, but skips `otherexample.com`) |
+| `<local>` | `localhost,127.0.0.1,::1` (other single-label hosts need explicit entries) |
+
+The tool combines IPv4 wildcard ranges only when the merged network covers exactly the same addresses. Explicit IPs and CIDRs pass through. Client support varies. [curl 7.86.0 and later](https://everything.curl.dev/usingcurl/proxies/env.html) support CIDR matching for IP literals in URLs.
+
+### WSL
+
+While managing a nonempty `NO_PROXY`, SyncProxyEnv appends `NO_PROXY/u` to the Windows user [`WSLENV`](https://learn.microsoft.com/en-us/windows/wsl/filesystems#share-environment-variables-between-windows-and-wsl-with-wslenv) so new WSL sessions inherit the converted list. It respects existing `NO_PROXY` entries and leaves a machine-only `WSLENV` untouched. When forwarding ends or you uninstall, it removes only its own entry. It leaves WSL settings and Linux files unchanged.
+
+Reopen the Windows terminal app before starting a new WSL session. WSL's `autoProxy` may still set lowercase `no_proxy`, which curl reads first. Check `printenv NO_PROXY` for the converted list, then run `unset no_proxy` in that shell to let curl use the uppercase value.
 
 ## Diagnostics
 

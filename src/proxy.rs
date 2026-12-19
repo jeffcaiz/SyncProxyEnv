@@ -1,5 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
+use std::net::Ipv4Addr;
 
 pub const ENVIRONMENT_VARIABLES: [&str; 5] = [
     "ALL_PROXY",
@@ -160,29 +161,84 @@ fn normalize_server(value: &str, default_scheme: &str) -> Result<String, Invalid
     Ok(format!("{scheme}://{authority}"))
 }
 
+// Accept whole trailing wildcard octets only. A partial octet or a port
+// restriction cannot be represented by an IPv4 network.
+fn ipv4_wildcard(entry: &str) -> Option<(u8, u32)> {
+    let prefix = entry.strip_suffix(".*")?.trim_end_matches(".*");
+    if entry.split('.').count() > 4 {
+        return None;
+    }
+    let mut octets = [0; 4];
+    let mut bits = 0;
+    for (index, part) in prefix.split('.').enumerate() {
+        if !part.bytes().all(|b| b.is_ascii_digit()) || (part.len() > 1 && part.starts_with('0')) {
+            return None;
+        }
+        octets[index] = part.parse::<u8>().ok()?;
+        bits += 8;
+    }
+    Some((bits, Ipv4Addr::from(octets).into()))
+}
+
+fn bypass_host(entry: &str) -> &str {
+    let Some(suffix) = entry.strip_prefix('*') else {
+        return entry;
+    };
+    // Approximate *example.com by the domain and its subdomains. Keep
+    // *.example.com as .example.com for clients that distinguish the two.
+    if suffix.starts_with('.') && !suffix.contains('*') {
+        return suffix;
+    }
+    if suffix.contains('.')
+        && suffix.bytes().any(|b| b.is_ascii_alphabetic())
+        && suffix.split('.').all(|label| {
+            !label.is_empty()
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+    {
+        suffix
+    } else {
+        entry
+    }
+}
+
 fn convert_bypass_list(value: &str) -> String {
     let mut local = false;
     let mut entries = Vec::new();
+    let mut networks = BTreeMap::new();
     for entry in value.split(';').map(str::trim).filter(|s| !s.is_empty()) {
         if entry.eq_ignore_ascii_case("<local>") {
             local = true;
-            continue;
-        }
-        let converted = entry
-            .strip_prefix("*.")
-            .map(|domain| format!(".{domain}"))
-            .unwrap_or_else(|| entry.to_string());
-        if !entries.contains(&converted) {
-            entries.push(converted);
+        } else if let Some(network) = ipv4_wildcard(entry) {
+            networks.entry(network).or_insert(entries.len());
+            entries.push(String::new());
+        } else {
+            entries.push(bypass_host(entry).to_owned());
         }
     }
-    if local {
-        for entry in ["localhost".into(), "127.0.0.1".into(), "::1".into()] {
-            if !entries.contains(&entry) {
-                entries.push(entry);
+    // Process longest prefixes first. Only sibling networks can form a
+    // larger block without adding addresses. Keep the earliest list position.
+    while let Some(((bits, addr), index)) = networks.pop_last() {
+        let size = 1u32 << (32 - bits);
+        if bits > 1 {
+            if let Some(other) = networks.remove(&(bits, addr ^ size)) {
+                let first = index.min(other);
+                networks
+                    .entry((bits - 1, addr & !size))
+                    .and_modify(|i| *i = first.min(*i))
+                    .or_insert(first);
+                continue;
             }
         }
+        entries[index] = format!("{}/{bits}", Ipv4Addr::from(addr));
     }
+    if local {
+        entries.extend(["localhost", "127.0.0.1", "::1"].map(String::from));
+    }
+    let mut seen = HashSet::new();
+    entries.retain(|entry| !entry.is_empty() && seen.insert(entry.to_ascii_lowercase()));
     entries.join(",")
 }
 
@@ -294,8 +350,67 @@ mod tests {
         let values = config.environment().unwrap();
         assert_eq!(
             values["NO_PROXY"].as_deref(),
-            Some(".example.com,localhost,192.168.*,127.0.0.1,::1")
+            Some(".example.com,localhost,192.168.0.0/16,127.0.0.1,::1")
         );
+    }
+
+    #[test]
+    fn private_networks_collapse_without_losing_explicit_loopback() {
+        let ranges = (16..=31)
+            .rev()
+            .map(|n| format!("172.{n}.*"))
+            .collect::<Vec<_>>()
+            .join(";");
+        let list = format!("*example.com;localhost;*.local;127.*;10.*;{ranges};192.168.*;<local>");
+        assert_eq!(
+            convert_bypass_list(&list),
+            "example.com,localhost,.local,127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1,::1"
+        );
+    }
+
+    #[test]
+    fn merged_networks_preserve_gaps_and_alignment() {
+        assert_eq!(
+            convert_bypass_list("172.17.*;host;172.18.*;172.20.*;172.21.*;172.20.*"),
+            "172.17.0.0/16,host,172.18.0.0/16,172.20.0.0/15"
+        );
+        assert_eq!(
+            convert_bypass_list("192.168.111.*;192.168.110.*;192.168.110.0/23"),
+            "192.168.110.0/23"
+        );
+    }
+
+    #[test]
+    fn wildcard_octets_and_existing_rules_are_deduplicated() {
+        assert_eq!(
+            convert_bypass_list(
+                " 10.*.*.*;10.*;192.168.*.*;192.168.0.0/16; ;<LOCAL>;LOCALHOST;::1"
+            ),
+            "10.0.0.0/8,192.168.0.0/16,LOCALHOST,::1,127.0.0.1"
+        );
+        assert_eq!(convert_bypass_list(" ; ; "), "");
+        assert_eq!(convert_bypass_list("*"), "*");
+    }
+
+    #[test]
+    fn unsupported_patterns_do_not_expand_into_networks_or_domains() {
+        for entry in [
+            "256.*",
+            "01.*",
+            "+1.*",
+            "10..*",
+            "10.*.1.*",
+            "10.1.2.3.*",
+            "10.1*",
+            "10.*:8080",
+            "*.*",
+            "*foo*bar.com",
+            "*123.45",
+            "server:8080",
+            "2001:db8::/32",
+        ] {
+            assert_eq!(convert_bypass_list(entry), entry);
+        }
     }
 
     #[test]
